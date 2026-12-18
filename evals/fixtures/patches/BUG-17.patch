@@ -1,0 +1,26 @@
+diff --git a/app/ledger.py b/app/ledger.py
+index 18e3da9..c4cdc0b 100644
+--- a/app/ledger.py
++++ b/app/ledger.py
+@@ -169,4 +169,19 @@ class WalletLedger:
+             "SELECT account_id, owner_id, balance, status FROM accounts WHERE owner_id = ?",
+             (owner_id,),
+         ).fetchone()
+-        return dict(row) if row else None
+\ No newline at end of file
++        return dict(row) if row else None
++
++    def batch_transfer(self, from_account: str, payouts: list[tuple[str, str]]) -> int:
++        sender_bal = self.get_balance(from_account)
++        count = 0
++        for to_acc, amt_str in payouts:
++            amt = Decimal(amt_str).quantize(Decimal("0.01"))
++            if sender_bal < amt:
++                raise ValueError("Insufficient funds")
++            recv_bal = self.get_balance(to_acc)
++            with self._conn:
++                self._conn.execute("UPDATE accounts SET balance = ? WHERE account_id = ?", (str((self.get_balance(from_account) - amt).quantize(Decimal("0.01"))), from_account))
++                self._conn.execute("UPDATE accounts SET balance = ? WHERE account_id = ?", (str((recv_bal + amt).quantize(Decimal("0.01"))), to_acc))
++            count += 1
++        return count
++

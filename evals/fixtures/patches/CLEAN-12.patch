@@ -1,0 +1,16 @@
+diff --git a/app/ledger.py b/app/ledger.py
+index 18e3da9..7c16f8b 100644
+--- a/app/ledger.py
++++ b/app/ledger.py
+@@ -169,4 +169,9 @@ class WalletLedger:
+             "SELECT account_id, owner_id, balance, status FROM accounts WHERE owner_id = ?",
+             (owner_id,),
+         ).fetchone()
+-        return dict(row) if row else None
+\ No newline at end of file
++        return dict(row) if row else None
++
++    def get_total_platform_fees(self) -> Decimal:
++        rows = self._conn.execute("SELECT fee FROM transactions").fetchall()
++        return sum((Decimal(r["fee"]) for r in rows), Decimal("0.00"))
++

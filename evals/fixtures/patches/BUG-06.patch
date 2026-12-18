@@ -1,0 +1,26 @@
+diff --git a/app/ledger.py b/app/ledger.py
+index 18e3da9..353e936 100644
+--- a/app/ledger.py
++++ b/app/ledger.py
+@@ -78,8 +78,8 @@ class WalletLedger:
+         return str(row["owner_id"])
+ 
+     def calculate_fee(self, amount: Decimal) -> Decimal:
+-        if amount <= Decimal("0.00"):
+-            raise ValueError("Amount must be positive")
++        if amount == Decimal("0.00"):
++            raise ValueError("Amount cannot be zero")
+         return (amount * self.FEE_RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+ 
+     def transfer(
+@@ -93,8 +93,8 @@ class WalletLedger:
+             raise ValueError("Self-transfer is not allowed")
+ 
+         amount = Decimal(amount_str).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+-        if amount <= Decimal("0.00"):
+-            raise ValueError("Transfer amount must be positive")
++        if amount == Decimal("0.00"):
++            raise ValueError("Transfer amount cannot be zero")
+ 
+         fee = self.calculate_fee(amount)
+         total_debit = amount + fee

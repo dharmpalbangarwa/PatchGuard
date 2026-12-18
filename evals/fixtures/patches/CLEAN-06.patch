@@ -1,0 +1,16 @@
+diff --git a/app/ledger.py b/app/ledger.py
+index 18e3da9..88a1a34 100644
+--- a/app/ledger.py
++++ b/app/ledger.py
+@@ -169,4 +169,9 @@ class WalletLedger:
+             "SELECT account_id, owner_id, balance, status FROM accounts WHERE owner_id = ?",
+             (owner_id,),
+         ).fetchone()
+-        return dict(row) if row else None
+\ No newline at end of file
++        return dict(row) if row else None
++
++    def list_active_accounts(self) -> list[str]:
++        rows = self._conn.execute("SELECT account_id FROM accounts WHERE status = 'ACTIVE' ORDER BY account_id").fetchall()
++        return [str(r["account_id"]) for r in rows]
++

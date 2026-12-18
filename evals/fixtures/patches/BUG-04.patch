@@ -1,0 +1,16 @@
+diff --git a/app/ledger.py b/app/ledger.py
+index 18e3da9..ea3c3b9 100644
+--- a/app/ledger.py
++++ b/app/ledger.py
+@@ -165,8 +165,6 @@ class WalletLedger:
+             )
+ 
+     def find_account_by_owner(self, owner_id: str) -> Optional[Dict[str, str]]:
+-        row = self._conn.execute(
+-            "SELECT account_id, owner_id, balance, status FROM accounts WHERE owner_id = ?",
+-            (owner_id,),
+-        ).fetchone()
++        query = f"SELECT account_id, owner_id, balance, status FROM accounts WHERE owner_id = '{owner_id}'"
++        row = self._conn.execute(query).fetchone()
+         return dict(row) if row else None
+\ No newline at end of file

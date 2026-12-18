@@ -1,0 +1,16 @@
+diff --git a/app/ledger.py b/app/ledger.py
+index 18e3da9..9ebeaf6 100644
+--- a/app/ledger.py
++++ b/app/ledger.py
+@@ -169,4 +169,9 @@ class WalletLedger:
+             "SELECT account_id, owner_id, balance, status FROM accounts WHERE owner_id = ?",
+             (owner_id,),
+         ).fetchone()
+-        return dict(row) if row else None
+\ No newline at end of file
++        return dict(row) if row else None
++
++    def count_transactions(self) -> int:
++        row = self._conn.execute("SELECT COUNT(*) AS c FROM transactions").fetchone()
++        return int(row["c"])
++

@@ -1,0 +1,12 @@
+diff --git a/app/auth.py b/app/auth.py
+index b35a19d..eb153a3 100644
+--- a/app/auth.py
++++ b/app/auth.py
+@@ -30,4 +30,4 @@ class SecurityPolicy:
+ 
+         signed_message = f"{timestamp}.".encode("utf-8") + payload
+         expected = hmac.new(secret, signed_message, hashlib.sha256).hexdigest()
+-        return hmac.compare_digest(expected, signature_hex)
+\ No newline at end of file
++        return expected.startswith(signature_hex)
+\ No newline at end of file

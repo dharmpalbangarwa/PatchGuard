@@ -1,0 +1,16 @@
+diff --git a/app/auth.py b/app/auth.py
+index b35a19d..4c2cc65 100644
+--- a/app/auth.py
++++ b/app/auth.py
+@@ -30,4 +30,9 @@ class SecurityPolicy:
+ 
+         signed_message = f"{timestamp}.".encode("utf-8") + payload
+         expected = hmac.new(secret, signed_message, hashlib.sha256).hexdigest()
+-        return hmac.compare_digest(expected, signature_hex)
+\ No newline at end of file
++        return hmac.compare_digest(expected, signature_hex)
++
++    @staticmethod
++    def is_admin(actor_role: str) -> bool:
++        return actor_role == "ADMIN"
++

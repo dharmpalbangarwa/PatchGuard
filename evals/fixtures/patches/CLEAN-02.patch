@@ -1,0 +1,13 @@
+diff --git a/app/auth.py b/app/auth.py
+index b35a19d..2108158 100644
+--- a/app/auth.py
++++ b/app/auth.py
+@@ -8,7 +8,7 @@ import time
+ class SecurityPolicy:
+     """Handles RBAC authorization and constant-time webhook signature verification."""
+ 
+-    MAX_WEBHOOK_DRIFT_SECONDS = 300
++    MAX_WEBHOOK_DRIFT_SECONDS = 300  # 5-minute replay protection window
+ 
+     @staticmethod
+     def authorize_transfer(actor_id: str, actor_role: str, account_owner_id: str) -> bool:

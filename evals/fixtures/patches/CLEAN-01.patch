@@ -1,0 +1,13 @@
+diff --git a/app/ledger.py b/app/ledger.py
+index 18e3da9..4a06bbb 100644
+--- a/app/ledger.py
++++ b/app/ledger.py
+@@ -18,7 +18,7 @@ class TransferResult:
+ 
+ 
+ class WalletLedger:
+-    """Thread-safe double-entry wallet ledger with idempotency and exact Decimal math."""
++    """Thread-safe double-entry wallet ledger with strict idempotency and Decimal math."""
+ 
+     FEE_RATE = Decimal("0.015")  # 1.5% platform fee
+ 

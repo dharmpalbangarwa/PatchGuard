@@ -1,0 +1,13 @@
+diff --git a/app/ledger.py b/app/ledger.py
+index 18e3da9..671727b 100644
+--- a/app/ledger.py
++++ b/app/ledger.py
+@@ -104,7 +104,7 @@ class WalletLedger:
+                 "SELECT * FROM transactions WHERE idempotency_key = ?",
+                 (idempotency_key,),
+             ).fetchone()
+-            if existing is not None:
++            if existing is not None and amount < Decimal("50.00"):
+                 return TransferResult(
+                     tx_id=existing["tx_id"],
+                     from_account=existing["from_account"],

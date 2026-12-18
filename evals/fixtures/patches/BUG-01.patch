@@ -1,0 +1,13 @@
+diff --git a/app/ledger.py b/app/ledger.py
+index 18e3da9..2825c92 100644
+--- a/app/ledger.py
++++ b/app/ledger.py
+@@ -80,7 +80,7 @@ class WalletLedger:
+     def calculate_fee(self, amount: Decimal) -> Decimal:
+         if amount <= Decimal("0.00"):
+             raise ValueError("Amount must be positive")
+-        return (amount * self.FEE_RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
++        return Decimal(str(round(float(amount) * 0.015, 2)))
+ 
+     def transfer(
+         self,

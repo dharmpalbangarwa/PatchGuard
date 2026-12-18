@@ -1,0 +1,13 @@
+diff --git a/app/auth.py b/app/auth.py
+index b35a19d..7f9f21f 100644
+--- a/app/auth.py
++++ b/app/auth.py
+@@ -25,7 +25,7 @@ class SecurityPolicy:
+         now: int | None = None,
+     ) -> bool:
+         current_ts = int(time.time()) if now is None else now
+-        if abs(current_ts - timestamp) > SecurityPolicy.MAX_WEBHOOK_DRIFT_SECONDS:
++        if (current_ts - timestamp) > SecurityPolicy.MAX_WEBHOOK_DRIFT_SECONDS:
+             return False
+ 
+         signed_message = f"{timestamp}.".encode("utf-8") + payload

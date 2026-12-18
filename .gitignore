@@ -1,0 +1,30 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node / TypeScript / Next.js
+node_modules/
+frontend/.next/
+frontend/out/
+services/ts-gateway/dist/
+
+# SQLite WAL database files
+patchguard.db
+patchguard.db-wal
+patchguard.db-shm
+*.db
+*.sqlite
+
+# Logs & temp files
+logs/
+*.log
+*.tmp
+
+desktop.ini

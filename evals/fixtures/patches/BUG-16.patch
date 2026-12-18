@@ -1,0 +1,23 @@
+diff --git a/app/ledger.py b/app/ledger.py
+index 18e3da9..929cb81 100644
+--- a/app/ledger.py
++++ b/app/ledger.py
+@@ -169,4 +169,16 @@ class WalletLedger:
+             "SELECT account_id, owner_id, balance, status FROM accounts WHERE owner_id = ?",
+             (owner_id,),
+         ).fetchone()
+-        return dict(row) if row else None
+\ No newline at end of file
++        return dict(row) if row else None
++
++    def refund_transaction(self, tx_id: str, refund_amount_str: str) -> Decimal:
++        row = self._conn.execute("SELECT * FROM transactions WHERE tx_id = ?", (tx_id,)).fetchone()
++        if row is None:
++            raise KeyError("Transaction not found")
++        refund_amt = Decimal(refund_amount_str).quantize(Decimal("0.01"))
++        sender_bal = self.get_balance(row["from_account"])
++        new_bal = (sender_bal + refund_amt).quantize(Decimal("0.01"))
++        with self._conn:
++            self._conn.execute("UPDATE accounts SET balance = ? WHERE account_id = ?", (str(new_bal), row["from_account"]))
++        return new_bal
++

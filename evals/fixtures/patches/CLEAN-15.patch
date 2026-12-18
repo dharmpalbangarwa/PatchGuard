@@ -1,0 +1,17 @@
+diff --git a/app/auth.py b/app/auth.py
+index b35a19d..2a4f308 100644
+--- a/app/auth.py
++++ b/app/auth.py
+@@ -30,4 +30,10 @@ class SecurityPolicy:
+ 
+         signed_message = f"{timestamp}.".encode("utf-8") + payload
+         expected = hmac.new(secret, signed_message, hashlib.sha256).hexdigest()
+-        return hmac.compare_digest(expected, signature_hex)
+\ No newline at end of file
++        return hmac.compare_digest(expected, signature_hex)
++
++    @staticmethod
++    def compute_webhook_signature(payload: bytes, secret: bytes, timestamp: int) -> str:
++        signed_message = f"{timestamp}.".encode("utf-8") + payload
++        return hmac.new(secret, signed_message, hashlib.sha256).hexdigest()
++

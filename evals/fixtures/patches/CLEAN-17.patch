@@ -1,0 +1,19 @@
+diff --git a/tests/test_baseline.py b/tests/test_baseline.py
+index b1f9cc6..5b09c0d 100644
+--- a/tests/test_baseline.py
++++ b/tests/test_baseline.py
+@@ -47,4 +47,12 @@ def test_webhook_hmac_and_replay_window():
+     sig = hmac.new(secret, f"{ts}.".encode() + payload, hashlib.sha256).hexdigest()
+ 
+     assert SecurityPolicy.verify_webhook_signature(payload, sig, secret, ts, now=ts + 10) is True
+-    assert SecurityPolicy.verify_webhook_signature(payload, sig, secret, ts, now=ts + 600) is False
+\ No newline at end of file
++    assert SecurityPolicy.verify_webhook_signature(payload, sig, secret, ts, now=ts + 600) is False
++
++def test_insufficient_funds_rejected():
++    ledger = WalletLedger()
++    ledger.create_account("acc_1", "user_a", "5.00")
++    ledger.create_account("acc_2", "user_b", "0.00")
++    with pytest.raises(ValueError):
++        ledger.transfer("acc_1", "acc_2", "10.00", idempotency_key="idem_od")
++

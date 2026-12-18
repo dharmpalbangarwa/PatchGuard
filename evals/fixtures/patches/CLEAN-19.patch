@@ -1,0 +1,9 @@
+diff --git a/app/ledger.py b/app/ledger.py
+index 18e3da9..276ccd0 100644
+--- a/app/ledger.py
++++ b/app/ledger.py
+@@ -1,3 +1,4 @@
++# Core double-entry wallet ledger
+ from __future__ import annotations
+ 
+ import sqlite3
