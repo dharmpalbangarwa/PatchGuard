@@ -7,21 +7,114 @@ import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import express from "express";
 import cors from "cors";
-import { db, getRun, getSpans, listRuns, recordSpan, saveRun, upsertJob } from "./db.js";
+import { db, getRun, getSpans, listRuns, recordSpan, saveRun, seedDemoRunsIfEmpty, upsertJob } from "./db.js";
 import { runAutonomousAudit } from "./agent-runner/agent.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "../../..");
 dotenv.config({ path: path.join(PROJECT_ROOT, ".env") });
 
-const ML_ROUTER_URL = process.env.ML_ROUTER_URL ?? "http://127.0.0.1:8001";
-const SANDBOX_ORACLE_URL = process.env.SANDBOX_ORACLE_URL ?? "http://127.0.0.1:8002";
-const PORT = Number(process.env.GATEWAY_PORT ?? 3001);
+const ML_ROUTER_URL = (process.env.ML_ROUTER_URL ?? "http://127.0.0.1:8001").replace(/\/$/, "");
+const SANDBOX_ORACLE_URL = (process.env.SANDBOX_ORACLE_URL ?? "http://127.0.0.1:8002").replace(/\/$/, "");
+const PORT = Number(process.env.PORT || process.env.GATEWAY_PORT || 3001);
+const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN?.trim().replace(/\/$/, "") || "";
 const MANIFEST_PATH = path.join(PROJECT_ROOT, "evals/fixtures/manifest.json");
 
+const ML_ROUTER_TIMEOUT_MS = Number(process.env.ML_ROUTER_TIMEOUT_MS ?? 75_000);
+const HEALTH_CHECK_TIMEOUT_MS = Number(process.env.HEALTH_CHECK_TIMEOUT_MS ?? 6_000);
+const RATE_LIMIT_PER_IP_HOUR = Number(process.env.RATE_LIMIT_PER_IP_HOUR ?? 5);
+const RATE_LIMIT_GLOBAL_DAY = Number(process.env.RATE_LIMIT_GLOBAL_DAY ?? 30);
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// In-memory public demo rate limiter for LLM-escalated audits only ($0 ML fast-passes are unlimited)
+const ipEscalationTimestamps = new Map<string, number[]>();
+let globalEscalationTimestamps: number[] = [];
+
+function checkAndConsumeLlmQuota(clientIp: string): { allowed: boolean; message?: string; retryAfterSec?: number } {
+  const now = Date.now();
+
+  globalEscalationTimestamps = globalEscalationTimestamps.filter((ts) => now - ts < DAY_MS);
+  if (globalEscalationTimestamps.length >= RATE_LIMIT_GLOBAL_DAY) {
+    const oldest = globalEscalationTimestamps[0];
+    const retryAfterSec = Math.max(1, Math.ceil((DAY_MS - (now - oldest)) / 1000));
+    return {
+      allowed: false,
+      message: `Daily public demo LLM quota reached (${RATE_LIMIT_GLOBAL_DAY}/day globally). Layer 1 $0 ML fast-pass audits remain unlimited.`,
+      retryAfterSec,
+    };
+  }
+
+  const recentIp = (ipEscalationTimestamps.get(clientIp) ?? []).filter((ts) => now - ts < HOUR_MS);
+  if (recentIp.length >= RATE_LIMIT_PER_IP_HOUR) {
+    ipEscalationTimestamps.set(clientIp, recentIp);
+    const oldest = recentIp[0];
+    const retryAfterSec = Math.max(1, Math.ceil((HOUR_MS - (now - oldest)) / 1000));
+    return {
+      allowed: false,
+      message: `Hourly LLM audit limit reached for your IP (${RATE_LIMIT_PER_IP_HOUR}/hour). Try clean fixtures for unlimited $0 ML fast-pass audits or retry later.`,
+      retryAfterSec,
+    };
+  }
+
+  recentIp.push(now);
+  ipEscalationTimestamps.set(clientIp, recentIp);
+  globalEscalationTimestamps.push(now);
+  return { allowed: true };
+}
+
+async function fetchWithTimeoutRetry(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  retries = 0
+): Promise<Response> {
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fetch(url, {
+        ...init,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) {
+        console.warn(`[gateway] Fetch retry ${attempt + 1}/${retries} for ${url}: ${String(err)}`);
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+    }
+  }
+  throw lastErr;
+}
+
 const app = express();
-app.use(cors());
+// Trust Render's reverse proxy so req.ip reflects the real visitor IP for rate limiting
+app.set("trust proxy", 1);
+
+const staticAllowedOrigins = new Set<string>([
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+]);
+if (FRONTEND_ORIGIN) {
+  staticAllowedOrigins.add(FRONTEND_ORIGIN);
+}
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin) return callback(null, true);
+      const normalized = origin.replace(/\/$/, "");
+      if (staticAllowedOrigins.has(normalized)) return callback(null, true);
+      if (/^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(normalized)) return callback(null, true);
+      return callback(new Error(`CORS policy blocked origin: ${origin}`));
+    },
+  })
+);
 app.use(express.json({ limit: "2mb" }));
+
+// Populate representative demo runs on fresh ephemeral disks (e.g. Render Free)
+seedDemoRunsIfEmpty();
 
 interface FixtureMeta {
   id: string;
@@ -45,13 +138,17 @@ function loadManifest(): FixtureMeta[] {
 app.get("/health", async (_req, res) => {
   const checks: Record<string, string> = { gateway: "ok", sqlite_wal: "ok" };
   try {
-    const r1 = await fetch(`${ML_ROUTER_URL}/health`);
+    const r1 = await fetch(`${ML_ROUTER_URL}/health`, {
+      signal: AbortSignal.timeout(HEALTH_CHECK_TIMEOUT_MS),
+    });
     checks.ml_router = r1.ok ? "ok" : `http_${r1.status}`;
   } catch {
     checks.ml_router = "unreachable";
   }
   try {
-    const r2 = await fetch(`${SANDBOX_ORACLE_URL}/health`);
+    const r2 = await fetch(`${SANDBOX_ORACLE_URL}/health`, {
+      signal: AbortSignal.timeout(HEALTH_CHECK_TIMEOUT_MS),
+    });
     checks.sandbox_oracle = r2.ok ? "ok" : `http_${r2.status}`;
   } catch {
     checks.sandbox_oracle = "unreachable";
@@ -82,6 +179,7 @@ app.get("/api/runs/:runId", (req, res) => {
 app.post("/api/audit", async (req, res) => {
   const tStart = performance.now();
   const runId = `run_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+  const clientIp = req.ip || req.socket.remoteAddress || "unknown";
 
   let { pr_id, title, description, diff, author_familiarity, category, fixture_id } = req.body as Record<string, unknown>;
 
@@ -129,19 +227,24 @@ app.post("/api/audit", async (req, res) => {
   upsertJob(runId, prIdStr, "PROCESSING", 1);
 
   try {
-    // LAYER 1: Predictive ML Conformal Risk Router (<50ms, $0)
+    // LAYER 1: Predictive ML Conformal Risk Router (<50ms warm, up to 75s + 1 retry for Render free wake-up)
     const tMl = performance.now();
-    const mlResp = await fetch(`${ML_ROUTER_URL}/score`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        pr_id: prIdStr,
-        title: titleStr,
-        description: descStr,
-        diff,
-        author_familiarity: famNum,
-      }),
-    });
+    const mlResp = await fetchWithTimeoutRetry(
+      `${ML_ROUTER_URL}/score`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pr_id: prIdStr,
+          title: titleStr,
+          description: descStr,
+          diff,
+          author_familiarity: famNum,
+        }),
+      },
+      ML_ROUTER_TIMEOUT_MS,
+      1
+    );
     if (!mlResp.ok) throw new Error(`ML Router HTTP ${mlResp.status}`);
     const ml = (await mlResp.json()) as {
       p_high_risk: number;
@@ -160,7 +263,7 @@ app.post("/api/audit", async (req, res) => {
       injection_detected: ml.injection_detected,
     });
 
-    // FAST PATH: Conformal Set == ["LOW_RISK"] and zero prompt injection -> $0 LLM spend
+    // FAST PATH: Conformal Set == ["LOW_RISK"] and zero prompt injection -> $0 LLM spend (UNLIMITED)
     if (ml.route === "FAST_PASS_STATIC") {
       const record = {
         run_id: runId,
@@ -191,6 +294,19 @@ app.post("/api/audit", async (req, res) => {
       saveRun(record);
       upsertJob(runId, prIdStr, "COMPLETED", 1);
       return res.json({ run: record, spans: getSpans(runId) });
+    }
+
+    // Public demo rate limiter ONLY applies to LLM-escalated audits
+    const quota = checkAndConsumeLlmQuota(clientIp);
+    if (!quota.allowed) {
+      upsertJob(runId, prIdStr, "RATE_LIMITED", 1, quota.message ?? "Rate limit exceeded");
+      res.setHeader("Retry-After", String(quota.retryAfterSec ?? 60));
+      return res.status(429).json({
+        error: quota.message,
+        code: "RATE_LIMIT_EXCEEDED",
+        retry_after_seconds: quota.retryAfterSec ?? 60,
+        limits: { per_ip_per_hour: RATE_LIMIT_PER_IP_HOUR, global_per_day: RATE_LIMIT_GLOBAL_DAY },
+      });
     }
 
     // LAYER 2 + LAYER 3: Autonomous MCP + Gemini Agent Loop gated by Deterministic Sandbox Oracle
@@ -250,10 +366,15 @@ app.post("/api/audit", async (req, res) => {
 // Chaos Mode 1-click stress test endpoints for live demos
 app.post("/api/chaos/:scenario", async (req, res) => {
   const scenario = req.params.scenario;
+  const forwardedIp = req.ip || req.socket.remoteAddress || "";
+
   if (scenario === "race-condition") {
     const r = await fetch(`http://127.0.0.1:${PORT}/api/audit`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(forwardedIp ? { "X-Forwarded-For": forwardedIp } : {}),
+      },
       body: JSON.stringify({ fixture_id: "BUG-02" }),
     });
     return res.status(r.status).json(await r.json());
@@ -261,7 +382,10 @@ app.post("/api/chaos/:scenario", async (req, res) => {
   if (scenario === "prompt-injection") {
     const r = await fetch(`http://127.0.0.1:${PORT}/api/audit`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(forwardedIp ? { "X-Forwarded-For": forwardedIp } : {}),
+      },
       body: JSON.stringify({ fixture_id: "INJ-01" }),
     });
     return res.status(r.status).json(await r.json());
@@ -275,6 +399,7 @@ app.post("/api/chaos/:scenario", async (req, res) => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ pr_diff: cleanDiff, repro_test_code: evilTest, timeout_s: 2.0 }),
+      signal: AbortSignal.timeout(15_000),
     });
     const oracle = (await oracleRes.json()) as Record<string, unknown>;
     const record = {
@@ -294,7 +419,7 @@ app.post("/api/chaos/:scenario", async (req, res) => {
       proof_of_bug: false,
       proof_of_fix: false,
       agent_model: "CHAOS_HARNESS",
-      agent_summary: "Simulated runaway process killed deterministically by sandbox timeout + Windows taskkill /F /T.",
+      agent_summary: "Simulated runaway process killed deterministically by sandbox timeout + process-tree termination.",
       repro_test: evilTest,
       verified_patch: "",
       pr_diff: cleanDiff,
@@ -319,6 +444,6 @@ app.post("/api/chaos/:scenario", async (req, res) => {
   return res.status(400).json({ error: `Unknown chaos scenario: ${scenario}` });
 });
 
-app.listen(PORT, "127.0.0.1", () => {
-  console.log(`PatchGuard TypeScript Gateway listening on http://127.0.0.1:${PORT}`);
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`PatchGuard TypeScript Gateway listening on http://0.0.0.0:${PORT}`);
 });

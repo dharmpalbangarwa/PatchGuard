@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, X } from "lucide-react";
 import {
+  ApiError,
   fetchFixtures,
   fetchHealth,
   fetchRunDetail,
@@ -24,9 +25,38 @@ import { ChaosModeBar } from "@/components/ChaosModeBar";
 import { LeftPanel } from "@/components/LeftPanel";
 import { RunInspector } from "@/components/RunInspector";
 
+function isAllNominal(h: HealthResponse | null): boolean {
+  if (!h?.services) return false;
+  return (
+    h.services.gateway === "ok" &&
+    h.services.ml_router === "ok" &&
+    h.services.sandbox_oracle === "ok" &&
+    h.services.sqlite_wal === "ok"
+  );
+}
+
+function isColdStartError(err: unknown): boolean {
+  if (err instanceof ApiError) {
+    return err.status === 502 || err.status === 503 || err.status === 504;
+  }
+  if (err instanceof Error) {
+    const name = err.name.toLowerCase();
+    const msg = err.message.toLowerCase();
+    return (
+      name.includes("timeout") ||
+      name.includes("abort") ||
+      msg.includes("timed out") ||
+      msg.includes("failed to fetch") ||
+      msg.includes("networkerror")
+    );
+  }
+  return true;
+}
+
 export default function PatchGuardConsolePage() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthLoading, setHealthLoading] = useState(false);
+  const [wakingServices, setWakingServices] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
   const [fixtures, setFixtures] = useState<FixtureItem[]>([]);
@@ -44,6 +74,7 @@ export default function PatchGuardConsolePage() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const initialAutoSelectedRef = useRef(false);
+  const fixturesLoadedRef = useRef(false);
 
   const selectRunById = useCallback(async (runId: string) => {
     setLoadingDetail(true);
@@ -59,68 +90,82 @@ export default function PatchGuardConsolePage() {
     }
   }, []);
 
-  const refreshAll = useCallback(async () => {
-    setHealthLoading(true);
-    try {
-      const [hRes, fRes, rRes] = await Promise.allSettled([
-        fetchHealth(),
-        fetchFixtures(),
-        fetchRuns(),
-      ]);
+  const loadFixturesAndRuns = useCallback(async () => {
+    const [fRes, rRes] = await Promise.allSettled([fetchFixtures(), fetchRuns()]);
 
-      if (hRes.status === "fulfilled") {
-        setHealth(hRes.value);
-      } else {
-        setHealth(null);
-        setErrorBanner(
-          `Gateway unreachable at http://127.0.0.1:3001 — ${
-            hRes.reason instanceof Error ? hRes.reason.message : String(hRes.reason)
-          }`
-        );
+    if (fRes.status === "fulfilled") {
+      setFixtures(fRes.value.fixtures ?? []);
+      fixturesLoadedRef.current = true;
+    }
+
+    if (rRes.status === "fulfilled") {
+      const fetchedRuns = rRes.value.runs ?? [];
+      setRuns(fetchedRuns);
+      setQueueStats(rRes.value.queue_stats ?? []);
+      if (!initialAutoSelectedRef.current && fetchedRuns.length > 0) {
+        initialAutoSelectedRef.current = true;
+        void selectRunById(fetchedRuns[0].run_id);
       }
-
-      if (fRes.status === "fulfilled") {
-        setFixtures(fRes.value.fixtures ?? []);
-      }
-
-      if (rRes.status === "fulfilled") {
-        const fetchedRuns = rRes.value.runs ?? [];
-        setRuns(fetchedRuns);
-        setQueueStats(rRes.value.queue_stats ?? []);
-        if (!initialAutoSelectedRef.current && fetchedRuns.length > 0) {
-          initialAutoSelectedRef.current = true;
-          void selectRunById(fetchedRuns[0].run_id);
-        }
-      }
-
-      setLastUpdated(new Date());
-    } finally {
-      setHealthLoading(false);
     }
   }, [selectRunById]);
 
+  const refreshAll = useCallback(
+    async (isRetry = false) => {
+      setHealthLoading(true);
+      try {
+        const h = await fetchHealth(10_000);
+        setHealth(h);
+        setLastUpdated(new Date());
+
+        if (isAllNominal(h)) {
+          setWakingServices(false);
+          setErrorBanner(null);
+        } else {
+          // Gateway is awake, but downstream service (e.g. ML Router on Render) may still be waking
+          setWakingServices(true);
+        }
+
+        if (!isRetry || !fixturesLoadedRef.current || runs.length === 0) {
+          await loadFixturesAndRuns();
+        }
+      } catch (err) {
+        setHealth(null);
+        if (isColdStartError(err)) {
+          setWakingServices(true);
+          setErrorBanner(null);
+        } else {
+          setWakingServices(false);
+          setErrorBanner(
+            `Gateway error: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+      } finally {
+        setHealthLoading(false);
+      }
+    },
+    [loadFixturesAndRuns, runs.length]
+  );
+
+  // Initial load
   useEffect(() => {
-    void refreshAll();
-    // Lightweight background health poll every 20s
+    void refreshAll(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Poll every 4s while waking until ALL SYSTEMS NOMINAL, else calm 20s poll
+  useEffect(() => {
+    const intervalMs = wakingServices ? 4_000 : 20_000;
     const id = setInterval(() => {
-      void fetchHealth()
-        .then((h) => {
-          setHealth(h);
-          setLastUpdated(new Date());
-        })
-        .catch(() => {
-          setHealth(null);
-        });
-    }, 20_000);
+      void refreshAll(true);
+    }, intervalMs);
     return () => clearInterval(id);
-  }, [refreshAll]);
+  }, [wakingServices, refreshAll]);
 
   const applyNewRun = useCallback((run: RunRecord, spans: SpanRecord[]) => {
     initialAutoSelectedRef.current = true;
     setSelectedRun(run);
     setSelectedSpans(spans ?? []);
     setRuns((prev) => [run, ...prev.filter((r) => r.run_id !== run.run_id)]);
-    // Sync queue stats & persisted list quietly
     void fetchRuns()
       .then((res) => {
         setRuns(res.runs ?? []);
@@ -206,9 +251,10 @@ export default function PatchGuardConsolePage() {
       <HeaderHealthStrip
         health={health}
         healthLoading={healthLoading}
+        wakingServices={wakingServices}
         onRefresh={() => {
           setErrorBanner(null);
-          void refreshAll();
+          void refreshAll(false);
         }}
         lastUpdated={lastUpdated}
       />

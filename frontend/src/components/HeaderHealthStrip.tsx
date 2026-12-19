@@ -1,11 +1,12 @@
 "use client";
 
-import { RefreshCw, ShieldCheck, KeyRound } from "lucide-react";
+import { RefreshCw, ShieldCheck, KeyRound, Loader2 } from "lucide-react";
 import type { HealthResponse } from "@/lib/types";
 
 interface HeaderHealthStripProps {
   health: HealthResponse | null;
   healthLoading: boolean;
+  wakingServices: boolean;
   onRefresh: () => void;
   lastUpdated: Date | null;
 }
@@ -20,6 +21,7 @@ const SERVICE_ITEMS: Array<{ key: keyof HealthResponse["services"]; label: strin
 export function HeaderHealthStrip({
   health,
   healthLoading,
+  wakingServices,
   onRefresh,
   lastUpdated,
 }: HeaderHealthStripProps) {
@@ -66,7 +68,7 @@ export function HeaderHealthStrip({
                   <span
                     className={`h-2 w-2 rounded-full ${
                       isUnknown
-                        ? "animate-pulse bg-slate-500"
+                        ? "animate-pulse bg-amber-400"
                         : isOk
                         ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]"
                         : "bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.85)]"
@@ -120,19 +122,39 @@ export function HeaderHealthStrip({
             <span>Refresh</span>
           </button>
 
-          {health && (
+          {(health || wakingServices) && (
             <span
-              className={`hidden rounded-md border px-2 py-1 font-mono text-[10px] font-medium uppercase tracking-wider xl:inline-flex ${
+              className={`hidden rounded-md border px-2 py-1 font-mono text-[10px] font-medium uppercase tracking-wider xl:inline-flex items-center gap-1.5 ${
                 allOk
                   ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                  : wakingServices
+                  ? "border-amber-500/35 bg-amber-500/10 text-amber-300"
                   : "border-rose-500/35 bg-rose-500/10 text-rose-300"
               }`}
             >
-              {allOk ? "All Systems Nominal" : "Degraded"}
+              {wakingServices && !allOk && <Loader2 className="h-3 w-3 animate-spin" />}
+              {allOk
+                ? "All Systems Nominal"
+                : wakingServices
+                ? "Waking..."
+                : "Degraded"}
             </span>
           )}
         </div>
       </div>
+
+      {/* Amber cold-start wake banner for Render free-tier services */}
+      {wakingServices && !allOk && (
+        <div className="border-t border-amber-500/30 bg-amber-950/70 px-4 py-2 text-xs text-amber-200">
+          <div className="mx-auto flex max-w-[1680px] items-center justify-center gap-2 font-mono">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-400" />
+            <span>Waking Render free-tier services (~45–60s)...</span>
+            <span className="hidden text-[10px] text-amber-300/75 sm:inline">
+              (auto-retrying /health every 4s)
+            </span>
+          </div>
+        </div>
+      )}
     </header>
   );
 }

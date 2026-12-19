@@ -7,12 +7,28 @@ import type {
   RunsResponse,
 } from "./types";
 
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://127.0.0.1:3001";
+export const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:3001"
+).replace(/\/$/, "");
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+async function requestJson<T>(
+  path: string,
+  init?: RequestInit,
+  timeoutMs?: number
+): Promise<T> {
+  const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : init?.signal;
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
+    signal,
     headers: {
       "Content-Type": "application/json",
       ...(init?.headers ?? {}),
@@ -29,14 +45,14 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
       const text = await res.text().catch(() => "");
       if (text) message = text.slice(0, 220);
     }
-    throw new Error(message);
+    throw new ApiError(message, res.status);
   }
 
   return (await res.json()) as T;
 }
 
-export function fetchHealth(): Promise<HealthResponse> {
-  return requestJson<HealthResponse>("/health");
+export function fetchHealth(timeoutMs = 10_000): Promise<HealthResponse> {
+  return requestJson<HealthResponse>("/health", undefined, timeoutMs);
 }
 
 export function fetchFixtures(): Promise<FixturesResponse> {

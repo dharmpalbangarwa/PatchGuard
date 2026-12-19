@@ -4,7 +4,9 @@
   "type": "module",
   "scripts": {
     "dev": "tsx src/server.ts",
-    "mcp": "tsx src/mcp-server.ts"
+    "mcp": "tsx src/mcp-server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js"
   },
   "dependencies": {
     "@google/genai": "^1.0.0",

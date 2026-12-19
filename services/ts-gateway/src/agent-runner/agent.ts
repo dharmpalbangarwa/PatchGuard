@@ -9,15 +9,20 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const IS_COMPILED = fileURLToPath(import.meta.url).endsWith(".js");
 const PROJECT_ROOT = path.resolve(__dirname, "../../../..");
 const TARGET_REPO = path.join(PROJECT_ROOT, "target-fintech-app");
 const GATEWAY_DIR = path.join(PROJECT_ROOT, "services/ts-gateway");
 const TSX_CLI = path.join(GATEWAY_DIR, "node_modules/tsx/dist/cli.mjs");
 const MCP_SERVER_SCRIPT = path.join(GATEWAY_DIR, "src/mcp-server.ts");
+const MCP_SERVER_COMPILED = path.join(GATEWAY_DIR, "dist/mcp-server.js");
 
 const MODEL_FALLBACK_CHAIN = ["gemini-3-flash-preview", "gemini-3.1-flash-lite-preview", "gemini-2.5-flash", "gemini-2.5-flash-lite"];
 const MAX_LLM_CALLS = 6;
-const MAX_WALL_CLOCK_MS = 90_000;
+const MAX_WALL_CLOCK_MS = Number(process.env.AGENT_MAX_WALL_CLOCK_MS ?? 140_000);
+const GEMINI_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS ?? 40_000);
+const ORACLE_TIMEOUT_S = Number(process.env.ORACLE_TIMEOUT_S ?? 15.0);
+const ORACLE_FETCH_TIMEOUT_MS = Number(process.env.ORACLE_FETCH_TIMEOUT_MS ?? 35_000);
 
 export interface AuditInput {
   runId: string;
@@ -111,7 +116,10 @@ async function callGeminiJson(
             config: cfg,
           }),
           new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error(`Gemini timeout (25s) on ${modelName}`)), 25_000)
+            setTimeout(
+              () => reject(new Error(`Gemini timeout (${Math.round(GEMINI_TIMEOUT_MS / 1000)}s) on ${modelName}`)),
+              GEMINI_TIMEOUT_MS
+            )
           ),
         ]);
         budget.calls += 1;
@@ -141,6 +149,7 @@ async function callOracle(url: string, payload: Record<string, unknown>): Promis
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(ORACLE_FETCH_TIMEOUT_MS),
   });
   if (!res.ok) {
     throw new Error(`Sandbox Oracle HTTP ${res.status}: ${await res.text()}`);
@@ -168,6 +177,9 @@ function synthesizeUnifiedDiff(
   const tmpDir = buildPostPrWorkspace(prDiff);
   try {
     // Commit PR state inside temp copy so `git diff` outputs ONLY the agent's remediation patch
+    if (!fs.existsSync(path.join(tmpDir, ".git"))) {
+      execFileSync("git", ["init"], { cwd: tmpDir, stdio: "pipe" });
+    }
     execFileSync("git", ["add", "."], { cwd: tmpDir, stdio: "pipe" });
     execFileSync("git", ["commit", "-m", "apply pr under audit"], { cwd: tmpDir, stdio: "pipe" });
 
@@ -205,7 +217,7 @@ async function gatherMcpContext(
   const t0 = performance.now();
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [TSX_CLI, MCP_SERVER_SCRIPT],
+    args: IS_COMPILED ? [MCP_SERVER_COMPILED] : [TSX_CLI, MCP_SERVER_SCRIPT],
     stderr: "pipe",
   });
   const client = new Client({ name: "patchguard-agent-client", version: "1.0.0" });
@@ -358,7 +370,7 @@ Return JSON:
     oracleRes = await callOracle(`${input.sandboxUrl}/verify-repro`, {
       pr_diff: input.prDiff,
       repro_test_code: reproTest,
-      timeout_s: 8.0,
+      timeout_s: ORACLE_TIMEOUT_S,
     });
 
     input.onSpan(`agent_repro_attempt_${attempt}`, "LAYER_3_ORACLE", oracleRes.status, performance.now() - t2, genRepro.tokens, {
@@ -436,7 +448,7 @@ Return JSON:
       pr_diff: input.prDiff,
       repro_test_code: reproTest,
       candidate_patch: synth.diff,
-      timeout_s: 8.0,
+      timeout_s: ORACLE_TIMEOUT_S,
     });
 
     input.onSpan(`agent_patch_attempt_${attempt}`, "LAYER_3_ORACLE", fixOracleRes.status, performance.now() - t3, genPatch.tokens, {

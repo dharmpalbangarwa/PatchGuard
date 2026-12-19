@@ -1,0 +1,26 @@
+# Render Blueprint for $0 PatchGuard Deployment (2 Free Docker Web Services)
+# Note: Free Render web services cannot receive private network traffic, so
+# ML_ROUTER_URL must use the public HTTPS .onrender.com URL.
+services:
+  - type: web
+    name: patchguard-ml-router
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.ml-router
+    healthCheckPath: /health
+
+  - type: web
+    name: patchguard-gateway
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile.gateway
+    healthCheckPath: /health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ML_ROUTER_URL
+        value: https://patchguard-ml-router.onrender.com
+      - key: SANDBOX_ORACLE_URL
+        value: http://127.0.0.1:8002
+      - key: FRONTEND_ORIGIN
+        sync: false

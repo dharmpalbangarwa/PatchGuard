@@ -1,0 +1,54 @@
+FROM node:22-bookworm-slim AS node_base
+
+FROM python:3.12-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+# Copy exact Node.js 22 runtime + npm from official node:22-bookworm-slim image
+COPY --from=node_base /usr/local/bin/node /usr/local/bin/node
+COPY --from=node_base /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
+    ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
+WORKDIR /app
+
+# git is required by sandbox.py and diff synthesis; libstdc++6 is required by Node.js 22
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git \
+    ca-certificates \
+    curl \
+    libstdc++6 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Ensure git commit works inside isolated temp workspaces during patch synthesis
+RUN git config --global user.name "PatchGuard Bot" && \
+    git config --global user.email "bot@patchguard.local"
+
+# Install Layer 3 Sandbox Oracle Python dependencies
+COPY services/sandbox-oracle/requirements.txt ./services/sandbox-oracle/requirements.txt
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r services/sandbox-oracle/requirements.txt
+
+# Install & build Layer 2 TypeScript Gateway (include devDeps so tsc is available)
+COPY services/ts-gateway/package.json services/ts-gateway/package-lock.json ./services/ts-gateway/
+RUN cd services/ts-gateway && npm ci --include=dev
+
+COPY services/ts-gateway/tsconfig.json ./services/ts-gateway/tsconfig.json
+COPY services/ts-gateway/src/ ./services/ts-gateway/src/
+RUN cd services/ts-gateway && npm run build
+
+ENV NODE_ENV=production
+
+# Copy Layer 3 Sandbox Oracle, target repo, and all 65 evaluation fixtures + benchmark results for demo seeding
+COPY services/sandbox-oracle/ ./services/sandbox-oracle/
+COPY target-fintech-app/ ./target-fintech-app/
+COPY evals/ ./evals/
+COPY start_gateway_container.sh ./start_gateway_container.sh
+
+# Strip Windows CRLF line endings so the startup script runs cleanly on Linux even when committed from Windows
+RUN sed -i 's/\r$//' start_gateway_container.sh && chmod +x start_gateway_container.sh
+
+EXPOSE 3001
+
+CMD ["./start_gateway_container.sh"]
