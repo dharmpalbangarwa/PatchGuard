@@ -1,5 +1,9 @@
 # PatchGuard — Autonomous 3-Layer FinTech PR Auditor & Remediation Engine
+[![Live Ops Console](https://img.shields.io/badge/Live%20Ops%20Console-patchguard--ops.vercel.app-10b981?style=for-the-badge&logo=vercel&logoColor=white)](https://patchguard-ops.vercel.app)
+[![Backend API](https://img.shields.io/badge/Render%20Gateway-Health%20Check-6366f1?style=for-the-badge&logo=render&logoColor=white)](https://patchguard-gateway.onrender.com/health)
 
+> **Live Demo:** **[https://patchguard-ops.vercel.app](https://patchguard-ops.vercel.app)**  
+> *Hosted on Render Free Tier + Vercel. If the backend containers are asleep, the console automatically wakes them in ~45–60 seconds and flips to `ALL SYSTEMS NOMINAL`. Four representative audits are pre-seeded on startup—try clicking **Audit** on `CLEAN-02` for a sub-second `$0` ML fast-pass, or `BUG-01` / **Chaos Mode** for live Gemini + Sandbox Oracle remediation.*
 ![PatchGuard SecOps Ops Console Hero](docs/assets/ops-console-hero.png)
 
 PatchGuard is a defense-in-depth Pull Request auditing and autonomous remediation engine built for high-integrity FinTech codebases. It combines **sub-30ms split-conformal ML risk routing** (eliminating unnecessary LLM spend on clean PRs), a **salted-fence MCP + Gemini auditing agent**, and a **zero-trust deterministic Python sandbox proof oracle** that requires executable **Proof-of-Bug** and **Proof-of-Fix** evidence before reporting or shipping any fix.
